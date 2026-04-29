@@ -1,0 +1,425 @@
+from flask import Flask, render_template, request, redirect, session
+from werkzeug.security import generate_password_hash, check_password_hash
+from db import get_db
+from config import Config
+
+app = Flask(__name__)
+app.secret_key = Config.SECRET_KEY
+
+@app.route("/")
+def home():
+    return render_template("index.html")
+
+#Calling the Student login form
+@app.route("/student_login", methods=["GET", "POST"])
+def student_login():
+    if request.method == "POST":
+        email = request.form["semail"]
+        password = request.form["spassword"]
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM students_rgd WHERE email=%s", (email,))
+        student = cursor.fetchone()
+        conn.close()
+        #if student and check_password_hash(student[5], password): #Encrypt then Match password
+        if student and student[5] == password:   #Match with direct entered plain password
+            session["student_id"] = student[0]
+            session["student_name"] = student[1]
+            return redirect("/stddashboard")
+        else:
+            return "Invalid Email or Password"
+
+    return render_template("student_login.html")
+
+
+
+@app.route("/stddashboard")
+def stddashboard():
+    if "student_id" not in session:
+        return redirect("/student_login")
+
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM students_rgd WHERE std_id=%s", (session["student_id"],))
+    student = cursor.fetchone()
+    conn.close()
+
+    return render_template("stddashboard.html", student=student)
+
+
+# #Student View Profile
+
+# @app.route("/stdstudent_profile")
+# def stdstudent_profile():
+
+#     if "student_id" not in session:
+#         return redirect("/student_login")
+
+#     conn = get_db()
+#     cursor = conn.cursor()
+
+#     cursor.execute(
+#         "SELECT * FROM students_rgd WHERE std_id=%s",
+#         (session["student_id"],)
+#     )
+
+#     student = cursor.fetchone()
+
+#     conn.close()
+
+#     return render_template("stdstudent_profile.html", student=student)
+
+#Code for View and Edit Student Profile self:
+@app.route("/stdstudent_profile", methods=["GET","POST"])
+def stdstudent_profile():
+
+    if "student_id" not in session:
+        return redirect("/student_login")
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    if request.method == "POST":
+
+        email = request.form["email"]
+        phone = request.form["phone"]
+
+        cursor.execute(
+            "UPDATE students_rgd SET email=%s, phone=%s WHERE std_id=%s",
+            (email, phone, session["student_id"])
+        )
+
+        conn.commit()
+
+    cursor.execute(
+        "SELECT * FROM students_rgd WHERE std_id=%s",
+        (session["student_id"],)
+    )
+
+    student = cursor.fetchone()
+
+    conn.close()
+
+    return render_template("stdstudent_profile.html", student=student)
+
+#Student Forgot Password Route
+
+@app.route("/std_forgot_password", methods=["GET","POST"])
+def std_forgot_password():
+
+    error = None
+
+    if request.method == "POST":
+
+        # STEP 1 → verify email
+        if "email" in request.form:
+
+            email = request.form["email"]
+
+            conn = get_db()
+            cursor = conn.cursor()
+
+            cursor.execute(
+                "SELECT std_id FROM students_rgd WHERE email=%s",
+                (email,)
+            )
+
+            student = cursor.fetchone()
+            conn.close()
+
+            if student:
+                session["reset_student"] = student[0]
+            else:
+                error = "Email not found"
+
+        # STEP 2 → update password
+        elif "new_password" in request.form:
+
+            new_password = request.form["new_password"]
+            confirm_password = request.form["confirm_password"]
+
+            if new_password != confirm_password:
+                error = "Passwords do not match"
+
+            else:
+
+                conn = get_db()
+                cursor = conn.cursor()
+
+                cursor.execute(
+                    "UPDATE students_rgd SET std_password=%s WHERE std_id=%s",
+                    (new_password, session["reset_student"])
+                )
+                
+                conn.commit()
+                conn.close()
+
+                session.pop("reset_student")
+
+                return redirect("/student_login")
+
+    return render_template(
+        "std_forgot_password.html",
+        show_reset="reset_student" in session,
+        error=error
+    )
+
+
+
+
+
+#Teacher part: #teacher login--
+
+@app.route("/teacher_login", methods=["GET","POST"])
+def teacher_login():
+
+    if request.method == "POST":
+
+        email = request.form["email"]
+        password = request.form["password"]
+
+        conn = get_db()
+        cursor = conn.cursor()
+
+        cursor.execute(
+            "SELECT * FROM teachers WHERE email=%s",
+            (email,)
+        )
+
+        teacher = cursor.fetchone()
+
+        conn.close()
+
+        if teacher and teacher[5] == password:
+
+            session["teacher_id"] = teacher[0]
+            session["teacher_name"] = teacher[1]
+
+            return redirect("/teacher_dashboard")
+
+        else:
+            return "Invalid Login"
+
+    return render_template("teacher_login.html")
+
+
+# Teacher dashboard Route... After success login below route will call
+@app.route("/teacher_dashboard")
+def teacher_dashboard():
+
+    if "teacher_id" not in session:
+        return redirect("/teacher_login")
+
+    return render_template("teacher_dashboard.html")
+
+
+#Update Teacher Profile:
+
+@app.route("/teacher_profile", methods=["GET","POST"])
+def teacher_profile():
+
+    if "teacher_id" not in session:
+        return redirect("/teacher_login")
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    if request.method == "POST":
+
+        email = request.form["email"]
+        phone = request.form["phone"]
+
+        cursor.execute(
+            "UPDATE teachers SET email=%s, phone=%s WHERE tchr_id=%s",
+            (email, phone, session["teacher_id"])
+        )
+
+        conn.commit()
+
+    cursor.execute(
+        "SELECT * FROM teachers WHERE tchr_id=%s",
+        (session["teacher_id"],)
+    )
+
+    teacher = cursor.fetchone()
+
+    conn.close()
+
+    return render_template("teacher_profile.html", teacher=teacher)
+
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect("/student_login")
+
+
+#Admin Part:
+
+@app.route("/admin_login", methods=["GET", "POST"])
+def admin_login():
+    if request.method == "POST":
+        username = request.form["admusername"]
+        password = request.form["admpassword"]
+
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM admins WHERE adm_email=%s", (username,))
+        admin = cursor.fetchone()
+        conn.close()
+
+        if admin and admin[5] == password:
+            session["admin_id"] = admin[0]
+            session["admin_name"] = admin[1]
+            return redirect("/admin_dashboard")
+        else:
+            return "Invalid Admin Credentials"
+
+    return render_template("admin_login.html")
+
+
+@app.route("/admin_dashboard")
+def admin_dashboard():
+    if "admin_id" not in session:
+        return redirect("/admin_login")
+
+    return render_template("admin_dashboard.html")
+
+#From Admin Register Students
+@app.route("/admin_register_students", methods=["GET", "POST"])
+def admin_register_students():
+    if "admin_id" not in session:
+        return redirect("/admin_login")
+
+    if request.method == "POST":
+
+        fname = request.form["fname"]
+        lname = request.form["lname"]
+        # ft_name = request.form["ftname"]
+        # mt_name = request.form["mtname"]
+        email = request.form["email"]
+        sphone = request.form["sphno"]
+        # stdcls = request.form["stdclass"]
+        # cls_sec = request.form["classsec"]
+        password = request.form["password"]
+
+        conn = get_db()
+        cursor = conn.cursor()
+
+        cursor.execute(
+            "INSERT INTO students_rgd (first_name, last_name, email, phone, std_password) VALUES (%s, %s, %s, %s, %s)",
+            (fname, lname, email, sphone, password)
+        )
+        conn.commit()
+        conn.close()
+
+        return "Student Registered Successfully!"
+
+    return render_template("admin_register_students.html")
+
+#Admin View Registered Students:
+@app.route("/adm_students_list")
+def adm_students_list():
+
+    if "admin_id" not in session:
+        return redirect("/admin_login")
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    cursor.execute("SELECT * FROM students_rgd")
+    adm_view_students = cursor.fetchall()
+
+    conn.close()
+
+    return render_template("adm_students_list.html", adm_view_students=adm_view_students)
+
+#Admin can Edit Registered Students details:
+
+@app.route("/adm_edit_student/<int:id>", methods=["GET","POST"])
+def adm_edit_student(id):
+
+    if "admin_id" not in session:
+        return redirect("/admin_login")
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    if request.method == "POST":
+
+        fname = request.form["fname"]
+        lname = request.form["lname"]
+        email = request.form["email"]
+        phone = request.form["phone"]
+
+        cursor.execute(
+            "UPDATE students_rgd SET first_name=%s, last_name=%s, email=%s, phone=%s WHERE std_id=%s",
+            (fname, lname, email, phone, id)
+        )
+
+        conn.commit()
+        conn.close()
+
+        return redirect("/adm_students_list")
+
+    cursor.execute("SELECT * FROM students_rgd WHERE std_id=%s",(id,))
+    student = cursor.fetchone()
+
+    conn.close()
+
+    return render_template("adm_edit_student.html", student=student)
+
+#Admin can Delete Registered Students:
+@app.route("/delete_student/<int:id>")
+def delete_student(id):
+
+    if "admin_id" not in session:
+        return redirect("/admin_login")
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    cursor.execute("DELETE FROM students_rgd WHERE std_id=%s", (id,))
+
+    conn.commit()
+    conn.close()
+
+    return redirect("/adm_students_list")
+
+#Admin can add teacher
+
+@app.route("/admadd_teacher", methods=["GET","POST"])
+def admadd_teacher():
+
+    if "admin_id" not in session:
+        return redirect("/admin_login")
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    if request.method == "POST":
+
+        fname = request.form["fname"]
+        lname = request.form["lname"]
+        email = request.form["email"]
+        phone = request.form["phone"]
+        password = request.form["password"]
+
+        cursor.execute(
+            "INSERT INTO teachers (first_name,last_name,email,phone,teacher_password) VALUES (%s,%s,%s,%s,%s)",
+            (fname,lname,email,phone,password)
+        )
+
+        conn.commit()
+        conn.close()
+
+        return redirect("/admin_dashboard")
+
+    return render_template("admadd_teacher.html")
+
+
+
+
+
+if __name__ == "__main__":
+    app.run(debug=True)
